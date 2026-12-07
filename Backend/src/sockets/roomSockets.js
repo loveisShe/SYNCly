@@ -1,3 +1,5 @@
+const Room = require("../models/Rooms.js");
+
 const initializeRoomSocket = (io) => {
 
     // Update live participants
@@ -26,15 +28,46 @@ const initializeRoomSocket = (io) => {
 
         // JOIN ROOM
         socket.on("join-room", async (roomId) => {
-            socket.join(roomId);
-            await updateRoomParticipants(roomId);
 
-            console.log(`${socket.id} joined room ${roomId}`);
+            try{
+                const normalizeRoomId = roomId.trim().toUpperCase();
 
-            socket.to(roomId).emit("user-joined", {
-                socketId: socket.id,
-                message: "A new user joined the room"
-            });
+                const room = await Room.findOne({ roomCode: normalizeRoomId });
+
+                if(!room){
+                    socket.emit("join-room-error" , {
+                        message: "Room does not exist"
+                    });
+                    return;
+                }
+
+                const isMember = room.participants.some(
+                    participantId => participantId.toString() === socket.userId.toString()
+                )
+
+                if(!isMember){
+                    socket.emit("join-room-error" , {
+                        message: "You are not member of this room"
+                    });
+                    return
+                }
+                socket.join(normalizeRoomId);
+                await updateRoomParticipants(normalizeRoomId);
+
+                console.log(`${socket.id} joined room ${normalizeRoomId}`);
+
+                socket.to(normalizeRoomId).emit("user-joined", {
+                    socketId: socket.id,
+                    message: "A new user joined the room"
+                });
+            }catch(error){
+                console.log("Join room error: " , error.message)
+
+                socket.emit("join-room-error", {
+                    message: "Something went wrong while joining the room."
+                });
+                return ;
+            }
         });
 
         // LEAVE ROOM
@@ -77,16 +110,58 @@ const initializeRoomSocket = (io) => {
 
         //SEND MESSAGE
 
-        socket.on("send-message", (data) => {
+        socket.on("send-message", async (data) => {
 
-            const { roomId, message } = data;
+            try{
 
-            socket.to(roomId).emit("receive-message", {
-                socketId: socket.id,
-                message: message,
-                sentAt: new Date()
-            });
+                const { roomId, message } = data;
 
+                const normalizeRoomId = roomId.trim().toUpperCase();
+
+                const room = await Room.findOne({
+                    roomCode: normalizeRoomId
+                })
+
+                if(!room){
+                    socket.emit("message-error", {
+                        message: "Room does not exist"
+                    });
+                    return;
+                }
+
+                const isMember = room.participants.some(
+                    participantId => participantId.toString() === socket.userId.toString()
+                );
+
+                if(!isMember){
+                    socket.emit("message-error", {
+                        message: "You are not a member of this group"
+                    });
+                    return;
+                }
+
+                const isJoined = socket.rooms.has(normalizeRoomId);
+
+                if (!isJoined) {
+                    socket.emit("message-error", {
+                        message: "You have not joined this room"
+                    });
+                    return;
+                }
+
+                socket.to(normalizeRoomId).emit("receive-message", {
+                    socketId: socket.id,
+                    message: message,
+                    sentAt: new Date()
+                });
+                
+            } catch(error){
+                console.log("Send message error:", error.message);
+
+                socket.emit("message-error", {
+                    message: "Unable to send message"
+                });
+            }
         });
 
         //TYPING INDICATOR
